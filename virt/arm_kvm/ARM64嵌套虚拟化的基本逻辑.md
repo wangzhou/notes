@@ -243,16 +243,20 @@ guest2
                                   PA               PA                   PA   
 ```
 guest2(非嵌套)和guest3都要从L0进入，进入guest2(非嵌套)时，EL2配置的就是普通S2，
-进入guest3时，EL2配置的是merged S2。guest3运行发生S2缺页的时候，进入EL2处理缺页，
-EL2不能直接处理这个缺页，vEL2的逻辑需要在vEL2中自己处理，EL2把这个缺页处理注入给
-vEL2处理，vEL2处理这个缺页逻辑，建立IPA->IPA'映射，这个映射只是存在于vEL2的页表里，
-这个页表并没有和物理硬件有关系。vEL2处理完vEL2 S2缺页使用eret返回guest3，在嵌套
-虚拟化下，vEL2的eret会trap到EL2，EL2这个时候就可以根据vEL2 S2和EL2 S2，合并得到
-EL2 merged S2。
+进入guest3时，EL2配置的是merged S2页表。
 
-我们具体看EL2 merged S2的建立，如果EL2知道IPA->IPA‘中IPA和IPA'的值，则可以通过IPA'
-得到PA，然后完成映射。但是，vEL2 S2映射的建立和eret trap进入EL2是独立的逻辑，两者
-不应该建立联系。难到EL2要遍历下vEL2 S2的页表? (todo)
+guest3运行发生S2缺页的时候，进入L0(EL2)处理缺页，L0需要先查看L1(vEL2)有没有IPA->IPA'。
+如果有，L0需要要补上IPA'->PA以及IPA->PA的映射；如果没有，L0不能直接处理这个缺页，
+vEL2的逻辑需要在vEL2中自己处理，EL2把这个缺页处理注入给vEL2处理，vEL2处理这个缺页
+逻辑，建立IPA->IPA'映射，这个映射只是存在于vEL2的页表里，这个页表并没有和物理硬件
+有关系，vEL2处理完vEL2 S2缺页使用eret返回guest3，在嵌套虚拟化下，vEL2的eret会trap
+到EL2，EL2换上merged S2页表后把L2投入运行，随后L2访问相同的地址，因为IPA'->PA可能
+没有，可能会再次出发异常，重新走一遍上述流程，L0发现IPA->IPA'已经有了，于是补齐
+IPA'->PA以及IPA->PA后，把L2投入运行。
+
+在IPA->IPA'存在的情况下，通过PTW可以拿到IPA'，直接在L0建立IPA->PA。否则，不但要
+进入L1处理IPA->IPA'，还可能会再次trap到L0里处理IPA'->PA。(实际代码是怎么样的，这里
+是否有优化空间？)
 
 TLBI整体逻辑
 -------------
