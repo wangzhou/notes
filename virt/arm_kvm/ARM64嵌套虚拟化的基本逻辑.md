@@ -7,7 +7,7 @@
 - v0.7 2026.08.25 整理TLBI的逻辑以及中断的逻辑
 - v0.8 2026.10.06 重写vEL2寄存器模拟这一章
 
-简介：梳理ARM64 nested virtualization的基本逻辑，本文梳理构架逻辑，代码在其他文章里梳理。
+简介：梳理ARM64 nested virtualization的基本逻辑，本文梳理架构逻辑，代码在其他文章里梳理。
 
 
 基本逻辑
@@ -73,7 +73,7 @@ vEL2的模拟需要：1. 使得软件可以访问vEL2的寄存器，2. 对应的
 VA地址，需要经过EL0&2 translation regime的翻译(VHE场景下)。
 
 在L2运行时，触发异常硬件需要直接更新对应的vEL2寄存器(e.g. 触发一个vEL2的异常，硬
-件就需要把异常原因记录在vEL2 ESR_EL2)。所以，L2也需要叫硬件感知到这段内存的地址。
+件就需要把异常原因记录在vEL2 ESR_EL2)。所以，L2也需要让硬件感知到这段内存的地址。
 这时，硬件依然可以用如上配置的VA得到具体的PA。
 
 注意，这里有三个页表基地址，TTBR0/1_EL1指向Stage1的页表，TTBR0/1_EL2指向host的页表，
@@ -83,7 +83,7 @@ VTTBR_EL2指向Stage2的页表。所以，L1/L2上线时，硬件也可以感知
 再做实际配置，使得这些vEL2的寄存器的功能实际生效。这样可以避免L1每次访问EL2寄存器
 都trap到L0处理。
 
-FEAN_NV2有定义，把EL1访问EL2寄存器的行为重定向到对应的EL1寄存器。所以，如果是L1
+FEAT_NV2有定义，把EL1访问EL2寄存器的行为重定向到对应的EL1寄存器。所以，如果是L1
 host上线，只要把L1 host的EL2寄存器的值写入EL1对应的寄存器就好。
 
 基于如上的认识，我们再次总结下：
@@ -115,7 +115,7 @@ VBAR_EL2、SCTLR_EL2、TCR_EL2、SPSR_EL2、ELR_EL2、ESR_EL2、FAR_EL2 ...
      ...                           ...
 ```
 
-两外，VHE下还有一类EL12类型寄存器，是为了在EL2访问EL1寄存器。这类访问是否也可以
+另外，VHE下还有一类EL12类型寄存器，是为了在EL2访问EL1寄存器。这类访问是否也可以
 直接使用VNCR内存里的值?
 
 举个实际vEL2 trap处理的例子串下如上的逻辑。如下是一个vEL2异常处理示意图：
@@ -152,7 +152,7 @@ guest2
 +-----------------------------------------------------------------------------+
 ```
 系统一开始在L2运行，vEL2异常直接trap到L0，L0准备vEL2的执行环境(因为L2之前在用EL1，
-所以，这里L0要重新为L1准备环境)，L0把系统进入L1处理vEL2的异常，L1处理完异常后使用
+所以，这里L0要重新为L1准备环境)，L0使系统进入L1处理vEL2的异常，L1处理完异常后使用
 eret返回L2(L1视角)，实际上NV时，eret触发系统trap进入L0，L0换上L2的上下文后把系统
 返回到L2。
 
@@ -203,7 +203,7 @@ EL2的S2合并成一个新的S2，最终配置在EL2 S2的是这个新S2(Merged 
 
 注意，这里的Merged S2是完全独立的S2，只服务于guest3这个嵌套虚机。同一时刻在一个
 物理核上，只能运行guest1/guest3/guest2-user三种状态之一，每个虚机的S2都是独立的，
-不同的运行状态要换上与之对应的S2。对于一个支持嵌套虚拟化(也是就是支持vEL2)的虚机，
+不同的运行状态要换上与之对应的S2。对于一个支持嵌套虚拟化(也就是支持vEL2)的虚机，
 可以启动嵌套虚机(guest3)，也可以不启动嵌套虚机，直接运行本虚机(guest2 kernel和user)。
 
 guest1和guest2不运行嵌套虚机时的S2类型是一样的，都是原本不merge的S2。
@@ -246,12 +246,12 @@ guest2(非嵌套)和guest3都要从L0进入，进入guest2(非嵌套)时，EL2�
 进入guest3时，EL2配置的是merged S2页表。
 
 guest3运行发生S2缺页的时候，进入L0(EL2)处理缺页，L0需要先查看L1(vEL2)有没有IPA->IPA'。
-如果有，L0需要要补上IPA'->PA以及IPA->PA的映射；如果没有，L0不能直接处理这个缺页，
-vEL2的逻辑需要在vEL2中自己处理，EL2把这个缺页处理注入给vEL2处理，vEL2处理这个缺页
+如果有，L0需要补上IPA'->PA以及IPA->PA的映射；如果没有，L0不能直接处理这个缺页，
+vEL2的逻辑需要在vEL2中自己处理，EL2把这个缺页注入给vEL2处理，vEL2处理这个缺页
 逻辑，建立IPA->IPA'映射，这个映射只是存在于vEL2的页表里，这个页表并没有和物理硬件
 有关系，vEL2处理完vEL2 S2缺页使用eret返回guest3，在嵌套虚拟化下，vEL2的eret会trap
 到EL2，EL2换上merged S2页表后把L2投入运行，随后L2访问相同的地址，因为IPA'->PA可能
-没有，可能会再次出发异常，重新走一遍上述流程，L0发现IPA->IPA'已经有了，于是补齐
+没有，可能会再次触发异常，重新走一遍上述流程，L0发现IPA->IPA'已经有了，于是补齐
 IPA'->PA以及IPA->PA后，把L2投入运行。
 
 在IPA->IPA'存在的情况下，通过PTW可以拿到IPA'，直接在L0建立IPA->PA。否则，不但要
@@ -276,7 +276,7 @@ guest3和guest2(非嵌套)应该有不同的VMID。虚机的combined TLB和S2 TL
 2. vEL2 S2映射变化。需要无效EL2 merged S2 TLB、S1 combined TLB。这个只影响嵌套虚机
    的TLB。
 
-3. S1映射变化。虚拟内做S1 combined TLB无效化就可以。
+3. S1映射变化。虚机内做S1 combined TLB无效化就可以。
 
 1和2需要在EL2做对应TLB无效化。3在虚机内做，本来就是虚机内系统的行为。
 
@@ -289,7 +289,7 @@ merged S2 页表是无法感知的，这就需要trap TLBI到L0, L0的软件可�
 
 第二点，和第一点类似，理论上硬件同样可以在L1完成TLBI。硬件支持L1和L2的VMID独立存
 放，但是并没有信息区分现在该用哪个VMID，其实就是没有信息区分TLBI EL1针对的是L1还
-是L2。所以这种情况也的trap到L0里处理。
+是L2。所以这种情况也得trap到L0里处理。
 
 第三点的逻辑和第二点一样，也需要trap到L0里处理。
 
@@ -303,7 +303,7 @@ L1 vEL2 eret到L2虚机还是需要trap到L0。
 vtimer整体逻辑
 ---------------
 
-普通KVM虚拟化的vtimer支持逻辑可以参考[这里](https://wangzhou.github.io/ARM64时钟虚拟化基本逻辑/)。简单讲就是host和虚机个用一个定时器，
+普通KVM虚拟化的vtimer支持逻辑可以参考[这里](https://wangzhou.github.io/ARM64时钟虚拟化基本逻辑/)。简单讲就是host和虚机各用一个定时器，
 并且这两个定时器用不同的中断号。嵌套虚拟化下，host和虚机的timer还和以前一样，需要
 给嵌套虚机一个逻辑上独立的vEL2 timer。
 
@@ -328,12 +328,12 @@ vtimer整体逻辑
 
 L2 timer也是使用EL1 vtimer，但是L2/L1的timer是复用的EL1 vtimer。基本逻辑是，L2访问
 EL1 vtimer寄存器会被重定向到VNCR的内存区域，触发trap到L0(todo)，随后L0上线L2的时候，
-把内存区域的值写入EL1 vtimer寄存器，EL1 vtimer中原来的timer使用L0软件模拟。
+把内存区域的值写入EL1 vtimer寄存器，EL1 vtimer中原来的timer由L0软件模拟。
 
 普通虚机有CNTVOFF_EL2表示CNTV_CNT/CNTP_CNT之间offset的机制，在嵌套虚拟化下，这样
 的逻辑怎么继续? vEL2有CNTVOFF_EL2寄存器，L1访问这个寄存器时，值保存在VNCR内存里。
-L0上线L2，目的要使得L2 CNTV_CNT/CNTP_CNT里的值保持逻辑正确。逻辑上，
-CNTV_CNT(L2) = CNTP_CNT(L1) + CNTVOFF_EL2(L1)，这里右边的两个逻辑是L1的逻辑值，
+L0上线L2，目的是要使得L2 CNTV_CNT/CNTP_CNT里的值保持逻辑正确。逻辑上，
+CNTV_CNT(L2) = CNTP_CNT(L1) + CNTVOFF_EL2(L1)，这里右边的两个值都是L1的逻辑值，
 继续展开得到逻辑上的计算公式：
 ```
 CNTV_CNT(L2) = CNTP_CNT(L0) + CNTPOFF_EL2(L0) + CNTVOFF_EL2(L1)
