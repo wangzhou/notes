@@ -100,8 +100,8 @@ FGT寄存器    L0读VNCR -> triage_sysreg_trap查表判断
 ...
 ```
 
-对于L1 host寄存器，需要在L0上线L1时换上VNCR中的vEL2寄存器，L1下线的时候保存相关
-寄存器。对应寄存器有：
+对于L1 host寄存器，需要在L0上线L1时换上VNCR中的vEL2寄存器，直接写入对应的EL1寄存器，
+L1下线的时候保存相关寄存器? 对应寄存器有：
 ```
 VBAR_EL2、SCTLR_EL2、TCR_EL2、SPSR_EL2、ELR_EL2、ESR_EL2、FAR_EL2 ...
 ```
@@ -151,7 +151,14 @@ guest2
 |           EL2                                                               |
 +-----------------------------------------------------------------------------+
 ```
-  
+系统一开始在L2运行，vEL2异常直接trap到L0，L0准备vEL2的执行环境(因为L2之前在用EL1，
+所以，这里L0要重新为L1准备环境)，L0把系统进入L1处理vEL2的异常，L1处理完异常后使用
+eret返回L2(L1视角)，实际上NV时，eret触发系统trap进入L0，L0换上L2的上下文后把系统
+返回到L2。
+
+另外，看下嵌套虚拟化下vCPU的调度逻辑。L0只调度L1的vCPU，L2的vCPU的调度逻辑在L1
+host内核和L1 hypervisor里。只不过，具体实现上，L1上线L2虚机都会先trap到L0，由L0
+准备L2上下文后把L2投入运行。
 
 vEL2 Stage2页表管理
 --------------------
@@ -202,9 +209,9 @@ EL2的S2合并成一个新的S2，最终配置在EL2 S2的是这个新S2(Merged 
 guest1和guest2不运行嵌套虚机时的S2类型是一样的，都是原本不merge的S2。
 
 考虑merged S2的基本逻辑。IPA->IPA'的映射是vEL2软件建立的，IPA'->PA的映射是EL2软件
-建立的，当IPA->IPA'建立，需要建merged S2的时候，需要查看IPA'->PA是否已经建立，如果
+建立的。当IPA->IPA'建立，需要建merged S2的时候，需要查看IPA'->PA是否已经建立，如果
 IPA'->PA已经存在，就可以建立IPA->PA，如果不存在，需要申请物理内存，然后建立IPA'->PA
-以及IPA->PA的映射。
+以及IPA->PA的映射；当IPA->IPA'没有建立，就需要先建立这个映射，再完成剩余的逻辑。
 ```
 guest2
 +---------------------------+
@@ -236,15 +243,15 @@ guest2
                                   PA               PA                   PA   
 ```
 guest2(非嵌套)和guest3都要从L0进入，进入guest2(非嵌套)时，EL2配置的就是普通S2，
-进入guest3时，EL2配置的是merged S2，guest3运行发生S2缺页的时候，进入EL2处理缺页，
+进入guest3时，EL2配置的是merged S2。guest3运行发生S2缺页的时候，进入EL2处理缺页，
 EL2不能直接处理这个缺页，vEL2的逻辑需要在vEL2中自己处理，EL2把这个缺页处理注入给
 vEL2处理，vEL2处理这个缺页逻辑，建立IPA->IPA'映射，这个映射只是存在于vEL2的页表里，
 这个页表并没有和物理硬件有关系。vEL2处理完vEL2 S2缺页使用eret返回guest3，在嵌套
-虚拟化下，vEL2的eret会trap到EL2，EL2这个时候就可以根据vEL2S2和EL2 S2，合并得到
+虚拟化下，vEL2的eret会trap到EL2，EL2这个时候就可以根据vEL2 S2和EL2 S2，合并得到
 EL2 merged S2。
 
 我们具体看EL2 merged S2的建立，如果EL2知道IPA->IPA‘中IPA和IPA'的值，则可以通过IPA'
-的到PA，然后完成映射。但是，vEL2 S2映射的建立和eret trap进入EL2是独立的逻辑，两者
+得到PA，然后完成映射。但是，vEL2 S2映射的建立和eret trap进入EL2是独立的逻辑，两者
 不应该建立联系。难到EL2要遍历下vEL2 S2的页表? (todo)
 
 TLBI整体逻辑
