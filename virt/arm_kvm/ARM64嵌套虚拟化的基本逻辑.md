@@ -12,12 +12,12 @@
 基本逻辑
 --------
 
-嵌套虚拟化是在虚机里支持vEL2的模拟，这样在虚机里可以再起一个KVM虚机。预定的术语里，
+嵌套虚拟化是在虚机里支持vEL2的模拟，这样在虚机里可以再起一个KVM虚机。一般的术语里，
 最底层到最上层分别为L0/L1/L2，定义如下：
 
-L2: nested guest OS  (virtual EL0, virtual EL1)
-L1: guest hypervisor (EL1, virtual EL2)
 L0: host kvm (EL2)
+L1: guest hypervisor (virtual EL2)
+L2: nested guest OS  (virtual EL0, virtual EL1)
 
 嵌套虚拟化的一个大致示意图如下：
 ```                                        
@@ -57,7 +57,67 @@ NV性能很差，Linux主线没有支持FEAT_NV，主线直接支持了NV2和NV3
 vEL2寄存器模拟
 ---------------
 
-vEL2异常处理示意图：
+L1/L2实际上是跑在EL0/EL1上的，L1运行的时候可能会访问EL2的寄存器，软硬件需要一起
+维持住L1可以操作EL2寄存器的语义。这里混用了EL2和vEL2，两者是一个意思，EL2是从L1
+的视角看，vEL2是从上帝视角看。
+
+vEL2的模拟需要：1. 使得软件可以访问vEL2的寄存器，2. 对应的vEL2寄存器的语义是正常
+工作的。逻辑上讲，VHE下整个EL2的系统寄存器可以分为两大类，一类是host内核自己要用
+的寄存器(这类寄存器是EL1和EL2成对出现的)，另一类是hypervisor管理虚机用的寄存器。
+所以，vEL2寄存器的模拟可以分为对这两类寄存器的模拟，也就是支持L1 host内核正常工作，
+以及支持L1作为hypervisor的功能。
+
+先看NV2协议的定义，看下架构如何支持。NV2定义，软件对vEL2寄存器访问可以重定向到一
+段内存里，NV2新增系统寄存器VNCR_EL2表示这段内存的基地址。注意，这里配置的是host的
+VA地址，需要经过EL0&2 translation regime的翻译(VHE场景下)。
+
+在L2运行时，触发异常硬件需要直接更新对应的vEL2寄存器(e.g. 触发一个vEL2的异常，硬
+件就需要把异常原因记录在vEL2 ESR_EL2)。所以，L2也需要叫硬件感知到这段内存的地址。
+这时，硬件依然可以用如上配置的VA得到具体的PA。
+
+注意，这里有三个页表基地址，TTBR0/1_EL1指向Stage1的页表，TTBR0/1_EL2指向host的页表，
+VTTBR_EL2指向Stage2的页表。所以，L1/L2上线时，硬件也可以感知到host页表。
+
+基于如上的定义，L1对EL2寄存器的访问会直接访问内存的对应位置，直到下次到L0的时候，
+再做实际配置，使得这些vEL2的寄存器的功能实际生效。这样可以避免L1每次访问EL2寄存器
+都trap到L0处理。
+
+FEAN_NV2有定义，把EL1访问EL2寄存器的行为重定向到对应的EL1寄存器。所以，如果是L1
+host上线，只要把L1 host的EL2寄存器的值写入EL1对应的寄存器就好。
+
+基于如上的认识，我们再次总结下：
+
+对于L1 hypervisor寄存器，需要在返回L2之前，在L0里配置对应的寄存器，使得硬件控制
+实际生效。一般是L0里把控制整合到对应物理寄存器里。
+```
+HCR_EL2      L0读VNCR -> __compute_hcr()合并进物理HCR
+VTCR_EL2     L0读VNCR -> 查找影子S2 -> 加载物理VTCR   
+VTTBR_EL2    L0读VNCR -> 查影子S2 -> 加载物理VTTBR    
+CPTR_EL2     L0读VNCR -> translate -> 物理CPACR_EL1    
+CNTHCTL_EL2  L0读VNCR -> 跟CNTKCTL_EL1合并           
+FGT寄存器    L0读VNCR -> triage_sysreg_trap查表判断   
+...
+```
+
+对于L1 host寄存器，需要在L0上线L1时换上VNCR中的vEL2寄存器，L1下线的时候保存相关
+寄存器。对应寄存器有：
+```
+VBAR_EL2、SCTLR_EL2、TCR_EL2、SPSR_EL2、ELR_EL2、ESR_EL2、FAR_EL2 ...
+```
+基本逻辑如下：
+```
+     vcpu_load(L1):                  vcpu_put(L1):
+
+     VNCR[VBAR_EL2]  ->  物理VBAR    物理VBAR  ->  VNCR[VBAR_EL2]
+     VNCR[SCTLR_EL2] ->  物理SCTLR   物理SCTLR ->  VNCR[SCTLR_EL2]
+     VNCR[TCR_EL2]   ->  物理TCR     物理TCR   ->  VNCR[TCR_EL2]
+     ...                           ...
+```
+
+两外，VHE下还有一类EL12类型寄存器，是为了在EL2访问EL1寄存器。这类访问是否也可以
+直接使用VNCR内存里的值?
+
+举个实际vEL2 trap处理的例子串下如上的逻辑。如下是一个vEL2异常处理示意图：
 ```
 guest2
 +-----------------------------------------------------------------------------+
@@ -90,64 +150,7 @@ guest2
 |           EL2                                                               |
 +-----------------------------------------------------------------------------+
 ```
-                             
-vEL2的模拟需要：1. 使得软件可以访问vEL2的寄存器，2. 对应的vEL2寄存器的语义是正常
-工作的。
-
-NV2硬件基础。软件对vEL2寄存器访问可以重定向到一段内存里，NV2新增系统寄存器VNCR_EL2
-表示这段内存的基地址。注意，这里配置的是host的VA地址，需要进过EL0&2 translation
-regime的翻译(VHE场景下)。
-
-注意，在L2运行时，触发异常硬件需要直接更新对应的vEL2寄存器(e.g. 触发一个vEL2的异常，
-硬件就需要把异常原因记录在vEL2 ESR_EL2)。所以，L2也需要叫硬件感知到这段内存的地址。
-这时，硬件依然可以用如上配置的VA得到具体的PA。
-
-注意，这里有三个页表基地址，TTBR0/1_EL1指向Stage1的页表，TTBR0/1_EL2指向host的页表，
-VTTBR_EL2指向Stage2的页表。所以，L1/L2上线时，硬件也可以感知到host页表。
-
-vEL2终归还是要运行vEL2的代码，比如，如上vEL2 handle的逻辑中，软件可能访问vEL2寄存器、
-访问EL1名字寄存器(VHE下实际应该映射到vEL2寄存器)、通过EL12类型寄存器访问实际的EL1
-寄存器。下面明确下如上三种情况如何模拟：
-
-1. vEL2的寄存器。语义上访问xxx_EL2寄存器，(L0上线L1时，把VNCR内存中的xxx_EL2填入
-   物理EL1寄存器)直接使用物理EL1的寄存器。
-```
-   vcpu_load(L1):                 vcpu_put(L1):
-     VNCR[VBAR_EL2]  ->  物理VBAR    物理VBAR  ->  VNCR[VBAR_EL2]
-     VNCR[SCTLR_EL2] ->  物理SCTLR   物理SCTLR ->  VNCR[SCTLR_EL2]
-     VNCR[TCR_EL2]   ->  物理TCR     物理TCR   ->  VNCR[TCR_EL2]
-     ...                           ...
-```
-
-2. EL1名字寄存器。语义上访问xxx_EL2寄存器，(软件如上相同恢复xxx_EL2)直接使用物理
-   EL1的寄存器。
-
-3. EL12类型寄存器。语义上是要访问xxx_EL1寄存器(L2的EL1)，怎么模拟？
-
-FEAN_NV2有定义，把EL1访问EL2寄存器的行为重定向到对应的EL1寄存器，就是如上第一点
-和第二点的支持。
-
-从L0代码执行的角度再看下如何模拟vEL2寄存器。VNCR内存上的vEL2寄存器可以分三类：
-1. 控制CPU整体硬件行为(e.g. HCR_EL2)，2. 控制vEL2行为的(e.g. VBAR_EL2)，3. 向软
-件报告硬件状态的(e.g. VSESR_EL2)。
-
-第一种需要在返回L2之前，在L0里配置对应的寄存器，使得硬件控制实际生效。一般是是L0
-里把控制整合到对应物理寄存器里。
-```
-HCR_EL2      L0读VNCR -> __compute_hcr()合并进物理HCR
-VTCR_EL2     L0读VNCR -> 查找影子S2 -> 加载物理VTCR   
-VTTBR_EL2    L0读VNCR -> 查影子S2 -> 加载物理VTTBR    
-CPTR_EL2     L0读VNCR -> translate -> 物理CPACR_EL1    
-CNTHCTL_EL2  L0读VNCR -> 跟CNTKCTL_EL1合并           
-FGT寄存器    L0读VNCR -> triage_sysreg_trap查表判断   
-...
-```
-
-第二种需要在L0上线L1时换上VNCR中的vEL2寄存器。相关寄存器有：
-VBAR_EL2、SCTLR_EL2、TCR_EL2、SPSR_EL2、ELR_EL2、ESR_EL2、FAR_EL2 ...
-
-第三种并不改变硬件的行为，只要做到软件可以写入和读出数据就好。相关寄存器有：
-VSESR_EL2、VDISR_EL2、TPIDR_EL2 ...
+  
 
 vEL2 Stage2页表管理
 --------------------
@@ -345,8 +348,4 @@ L2虚机。
 虚拟化损耗
 -----------
 
-1. 
-
-
-
-
+可以从特权级切换、内存管理、中断、IO等方面分析嵌套虚拟化的损耗。
