@@ -240,3 +240,7 @@ int kvm_xxx(struct kvm *kvm, u64 addr, u64 size);
 - description 必须用双引号包裹，否则 YAML 语法错误
 - date 字段必须保留，来源只能是 `hexo new` 自动生成
 - 笔记是工作副本(有版本跟踪)，博客是发布版本(frontmatter 管理元信息)
+
+## 笔记目录
+
+1. 注意，AI直接生成的放到ai_gen目录下
