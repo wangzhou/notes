@@ -2,6 +2,8 @@ ARM64嵌套虚拟化基本逻辑审查记录
 ===
 
 -v0.1 2026.09.22 Sherlock init
+-v0.2 2026.09.22 第一点用本地7.2-rc4内核代码佐证
+-v0.3 2026.09.22 第一点细化为四类异常去向,区分硬件直投递类和转发类
 
 简介:记录对virt/arm_kvm/ARM64嵌套虚拟化的基本逻辑.md(v0.8)的审查
 结果,包括实质逻辑错误、事实性问题、开放问题的答案和表述问题。结论
@@ -10,25 +12,75 @@ ARM64嵌套虚拟化基本逻辑审查记录
 
 ## 实质逻辑错误
 
-1. vEL2异常处理例子描述的是FEAT_NV(v8.3)的trap-and-emulate流程,
-   不是NV2的流程
+1. vEL2异常处理例子把"转发类"异常当成了vEL2异常的一般流程
 
-   笔记的例子说L2的vEL2异常先trap到L0,L0准备vEL2执行环境后再进L1。
-   NV2的实际行为:L2(EL1)到vEL2的异常由硬件直接投递到L1,不经过L0。
-   具体来说:
+   NV2下L2触发的异常按去向分四类:
 
-   - 硬件在异常入口把异常状态写入EL1别名寄存器。NV2把SPSR_EL2、
-     ELR_EL2、ESR_EL2、FAR_EL2的访问重定义为对应的EL1寄存器,
-     SPSR_EL1.M报EL2
-   - 唯一会trap到物理EL2的例外:VNCR重定向内存访问fault,以带VNCR
-     位(ESR bit13)的Data Abort进入EL2
-   - 这个例子和笔记前文"在L2运行时,触发异常硬件需要直接更新对应
-     的vEL2寄存器"自相矛盾,前文反而是对的(细节上,异常状态寄存器
-     走EL1别名,不是写VNCR内存)
+   - 硬件直投递类:硬件依据VNCR里的虚拟HCR自己路由进vEL2,L0完全
+     不在路径上。代表是虚拟TGE=1时L2用户态(EL0)的异常(硬件自己
+     读VNCR里的TGE路由,见代码佐证),架构上中断路由位(IMO/FMO)
+     也按虚拟位路由
+   - 转发类:L0收到trap后切进L1上下文,用kvm_inject_nested_sync把
+     异常注入给L1,处理在L1,投递和上下文切换经L0。包括HVC/SMC
+     和L1配置的各类trap(sysreg/FP/SVE/PAC/SVC/ERET等)
+   - L2自身异常:L2用户态的SVC、S1缺页等,硬件用L2的VBAR_EL1直接
+     投递给L2内核,与L1/L0都无关
+   - 物理EL2异常:merged S2缺页、VNCR fault等,L0自己处理,或合成
+     S2 fault注入给L1
 
-   修正方向:例子改成硬件直投递到L1。L0准备vEL2环境发生在vcpu_load
-   边界(笔记自己的vcpu_load/vcpu_put表已经表达了这一点),不是每次
-   异常。后半段L1 eret返回L2时trap到L0的部分是正确的,可以保留。
+   笔记例子的流程(trap到L0 → L0准备vEL2环境 → 注入进L1 → L1处理
+   → eret再trap到L0)对转发类是正确描述;错在把它当成了vEL2异常
+   的一般流程,漏了硬件直投递类。硬件直投递类的异常入口由硬件
+   完成:L2的状态写入EL1别名寄存器(NV2把SPSR_EL2、ELR_EL2、
+   ESR_EL2、FAR_EL2的访问重定义为对应EL1寄存器,SPSR_EL1.M报EL2),
+   不存在"trap到L0准备环境"这一步。
+
+   本地7.2-rc4内核代码佐证:
+
+   - vhe/switch.c:50 NV_HCR_GUEST_EXCLUDE含HCR_TGE:L2运行时L1的
+     TGE不折叠进物理HCR,EL0异常按虚拟TGE的路由由硬件依据VNCR
+     自己执行;switch.c:399注释证明L0跟踪不到TGE的变化
+   - vhe/switch.c的__compute_hcr注释:"as only an ERET instruction
+     can kick us out of it, and we obviously trap that sucker"——
+     L1(vEL2)上下文运行期间唯一回到L0的途径是ERET trap
+   - handle_exit.c的exit handler表里没有"EL1异常投递到vEL2"对应
+     的EC,硬件直投递类根本不产生exit。L0能看到的异常只有:merged
+     S2缺页(IABT/DABT_LOW)、VNCR fault(DABT_CUR+VNCR位)、显式
+     配置的trap(HVC/SMC/sysreg/FGT)
+   - handle_exit.c的handle_svc注释:"SVC traps only for NV via
+     HFGITR_EL2"——SVC默认投递给L2自己的内核;只有L1主动用
+     HFGITR trap时,才trap到L0再转发给L1
+   - handle_exit.c各handler(HVC/SMC/FP/SVE/PAC/sysreg/ERET/杂项)
+     的kvm_inject_nested_sync调用点,即转发类的完整清单
+   - nested.c的kvm_handle_vncr_abort:VNCR重定向访问唯一进L0的路径
+     是内存fault(ESR带VNCR位),正常时MSR/MRS被硬件变换成内存
+     访问、不trap
+
+   上下文保存恢复的机制(L1/L2共用物理EL1寄存器,谁在场谁保存):
+
+   - L0介入的切换(eret trap/转发类trap/vcpu调度):sysreg-sr.c的
+     __sysreg_save_vel2_state/__sysreg_restore_vel2_state全量保存
+     恢复共享寄存器,包括sp_el1<->SP_EL2、elr_el1<->ELR_EL2、
+     spsr_el1<->SPSR_EL2等;kvm_emulate_nested_eret用
+     kvm_arch_vcpu_put/load一对调用完成L1状态存ctxt、L2状态装进
+     物理寄存器
+   - 硬件直投递(L0不在场):异常状态寄存器靠EL2_REG_REDIR表的EL1
+     别名重定向(SPSR_EL2/ELR_EL2/ESR_EL2/FAR_EL2即物理EL1同名
+     寄存器),硬件把L2的trap状态直接写入;向量和栈从VNCR页取
+     (VBAR_EL2、SP_EL2不是EL1重定向,SP_EL2在sys_regs表是NULL
+     handler,L0从不trap它,只在vcpu切换时同步sp_el1),保证vEL2
+     入口跑在L1自己的栈上
+   - EL0源的直投递覆盖无损:被覆盖的ELR_EL1/SPSR_EL1原存的就是
+     L2用户态的返回状态(L2内核eret到用户态时写入的),L2内核自身
+     上下文在其内核栈上,不受影响;EL1源的异常都走L0转发路径,
+     由L0做全量切换
+   - GPR(x0-x30)硬件从不切换:L1的KVM入口汇编按普通guest trap
+     ABI自己保存到L2的vcpu结构,与NV机制无关
+
+   修正方向:例子限定为转发类(比如改成L2的HVC),并补一段硬件
+   直投递类(TGE)的说明。后半段L1 eret返回L2时trap到L0的部分是
+   正确的,可以保留。同时修正前文"触发异常硬件需要直接更新对应的
+   vEL2寄存器"的细节:异常状态寄存器走EL1别名,不是写VNCR内存。
 
 2. timer节的(todo)可以resolve,重定向不trap到L0
 
@@ -119,6 +171,7 @@ VBAR_EL12、ESR_EL12等都不再trap)。
 - QEMU VNCR offset实现: https://patchew.org/QEMU/20231218113305.2511480-1-peter.maydell@linaro.org/
 - KVM删除EL12 VNCR trap: https://git.kernel.dk/cgit/linux/commit/arch/arm64/kvm/sys_regs.c?id=4d4f52052ba8357f1591cb9bc3086541070711af
 - arch_timer.c NV2提交记录: http://git.armlinux.org.uk/cgit/linux/log/arch/arm64/kvm/arch_timer.c?showmsg=1
+- 本地内核7.2-rc4: arch/arm64/kvm/hyp/vhe/switch.c、arch/arm64/kvm/handle_exit.c、arch/arm64/kvm/nested.c
 
 ## todo
 
