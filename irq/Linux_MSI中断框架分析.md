@@ -185,29 +185,29 @@ RID→DeviceID映射和ITS拓扑。
 
 ### 1) Domain树
 ```
-  GIC domain (root)                      ← 全局唯一
-    │  ops = gic_irq_domain_ops
-    │  chip= gic_eoimode1_chip
-    │  parent = NULL, root = 自己
-    │
-    ├── ITS domain ×N                    ← 每个ITS设备一个
-    │     fwnode    = ITS的fwnode
-    │     ops       = its_domain_ops
-    │     host_data = msi_domain_info { ops=its_msi_domain_ops,
-    │                                   data=its_node }
-    │     msi_parent_ops = gic_v3_its_msi_parent_ops
-    │     parent    = GIC domain
-    │       ┌──────────────┴─────────────────┐
-    │       ▼                                ▼
-    │   mbigen外设域                     PCI外设MSI/MSIX域
-    │   (OF:每个intc子节点一个;          (每个PCIe外设，MSI使能时创建)
-    │    ACPI:整个chip一个)
-    │    fwnode = intc子节点              fwnode = dev->fwnode
-    │    chip_data = mbigen寄存器基址      chip = PCI-MSI / PCI-MSIX
-    │    chip = mbigen-v2
-    └── ...
+ GIC domain (root)                      ← 全局唯一
+   │  ops = gic_irq_domain_ops
+   │  chip= gic_eoimode1_chip
+   │  parent = NULL, root = 自己
+   │
+   └─ ITS domain ×N                     ← 每个ITS设备一个
+        fwnode    = ITS的fwnode
+        ops       = its_domain_ops
+        host_data = msi_domain_info { ops=its_msi_domain_ops, data=its_node }
+        msi_parent_ops = gic_v3_its_msi_parent_ops
+        parent    = GIC domain
+          │
+          ├── mbigen外设域
+          │     fwnode    = intc子节点
+          │     chip_data = mbigen寄存器基址
+          │     chip     = mbigen-v2
+          │     (OF:每个intc子节点建一个域;ACPI:整个chip建一个域)
+          │
+          └── PCI外设MSI/MSIX域
+                fwnode = dev->fwnode
+                chip   = PCI-MSI / PCI-MSIX
+                (每个PCIe设备一个域;probe时不创建,MSI使能时才创建)
 ```
-todo：mbigen domain和PCI domain有点怪异，整体搞成树状结构吧。
 
 ### 2) ITS内部数据结构(两类场景共用)
 ```
