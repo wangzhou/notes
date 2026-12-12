@@ -242,32 +242,23 @@ RID→DeviceID映射和ITS拓扑。
 ITS/GIC域为LPI号。
 
 ```
-  // 本MSI域所属外设的struct device，mbigen/PCIe设备内嵌的struct device。
-  struct device
-   // struct dev_msi_info，每个设备一份。
-   +- msi
-        // 父域：固件/总线继承来的ITS域(共享)。
-        |- domain
-        // struct msi_device_data，由msi_setup_device_data()经devres分配，设备销毁时自动回收。
-        +- data
-             // 保护以下内容。
-             |- mutex
-             // MSI_DEFAULT_DOMAIN(0号域)，struct msi_dev_domain。
-             +- __domains[0]
-                  // 本外设自己的per-device MSI域(mbigen外设域 / PCI-MSI(X)外设域)。
-                  |- domain
-                  // xarray：msi_index -> msi_desc。
-                  +- store
-                       +--> msi_desc {
-                              irq, msi_index, nvec_used,
-                              data.icookie,  // mbigen：type<<32 | pin
-                              msg,           // PCI：最后一次写入的消息(缓存)
-                              pci {          // 仅PCI
-                                  msi_mask / msix_ctrl,
-                                  mask_base, // MSI-X表映射基址
-                                  msi_attrib,
-                              }
-                          }
+ struct device           // 本MSI域所属外设的struct device，mbigen/PCIe设备内嵌的struct device
+   +-> msi               // struct dev_msi_info，每个设备一份
+     +-> domain          // 父域：固件/总线继承来的ITS域(共享)
+     +-> data            // struct msi_device_data，由msi_setup_device_data()经devres分配，设备销毁时自动回收。
+       +-> __domains[0]  // MSI_DEFAULT_DOMAIN(0号域)，struct msi_dev_domain。
+         +-> domain      // 本外设自己的per-device MSI域(mbigen外设域 / PCI-MSI(X)外设域)。
+         +-> store       // xarray：msi_index -> msi_desc。
+           +-> msi_desc {
+                 irq, msi_index, nvec_used
+                 data.icookie     // mbigen：type<<32 | pin
+                 msg              // PCI：最后一次写入的消息(缓存)
+                 pci {            // 仅PCI
+                     msi_mask     // msix_ctrl,
+                     mask_base    // MSI-X表映射基址
+                     msi_attrib
+                 }
+               }
 ```
 
 ### 4) 结构体总结
