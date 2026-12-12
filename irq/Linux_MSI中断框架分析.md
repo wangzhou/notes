@@ -245,10 +245,10 @@ ITS/GIC域为LPI号。
  struct device           // 本MSI域所属外设的struct device，mbigen/PCIe设备内嵌的struct device
    +-> msi               // struct dev_msi_info，每个设备一份
      +-> domain          // 父域：固件/总线继承来的ITS域(共享)
-     +-> data            // struct msi_device_data，由msi_setup_device_data()经devres分配，设备销毁时自动回收。
-       +-> __domains[0]  // MSI_DEFAULT_DOMAIN(0号域)，struct msi_dev_domain。
-         +-> domain      // 本外设自己的per-device MSI域(mbigen外设域 / PCI-MSI(X)外设域)。
-         +-> store       // xarray：msi_index -> msi_desc。
+     +-> data            // struct msi_device_data，由msi_setup_device_data()分配，设备销毁时自动回收
+       +-> __domains[0]  // MSI_DEFAULT_DOMAIN(0号域)，struct msi_dev_domain
+         +-> domain      // 本外设自己的per-device MSI域(mbigen外设域 / PCI-MSI(X)外设域)
+         +-> store       // 是一个xarray，保存这个domain上的所有MSI的msi_desc
            +-> msi_desc {
                  irq, msi_index, nvec_used
                  data.icookie     // mbigen：type<<32 | pin
