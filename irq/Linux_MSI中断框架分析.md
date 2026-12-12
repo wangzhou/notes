@@ -84,9 +84,9 @@ ITS/GIC详细逻辑可以参考[这里](https://wangzhou.github.io/ARM-GIC硬件
           output_reference = ITS Group节点
           flags            = SingleMapping
 ```
-意义：Linux建mbigen域时，`its_pmsi_prepare()` → `iort_pmsi_get_msi_info()`从这里
-取到DevID=0x40800，交给ITS建ITT。同时`acpi_configure_pmsi_domain()`用同一映射找到
-ITS父域，写进`mbigen设备->dev.msi.domain`。(todo)
+意义：Linux建mbigen域时，its_pmsi_prepare() → iort_pmsi_get_msi_info()从这里
+取到DevID=0x40800，交给ITS建ITT。同时acpi_configure_pmsi_domain()用同一映射找到
+ITS父域，写进mbigen设备->dev.msi.domain。(todo)
 
 3) DSDT：mbigen节点 + 外设节点(示例)
 ```
@@ -327,10 +327,10 @@ Domain创建
 
 要点：
 
-- ITS域是**MSI parent(NEXUS)域**，不是设备域；每个ITS硬件一个。
+- ITS域是MSI parent(NEXUS)域，不是设备域；每个ITS硬件一个。
 - 外设域(mbigen/PCI)都以它为parent。
-- ITS的每根中断irq_data上的chip由`its_irq_domain_alloc()`设置为
-  `its_irq_chip`(含MAPTI/DISCARD/MOVI/compose等回调)。
+- ITS的每根中断irq_data上的chip由its_irq_domain_alloc()设置为
+  its_irq_chip(含MAPTI/DISCARD/MOVI/compose等回调)。
 
 ### mbigen device domain
 ```
@@ -369,7 +369,7 @@ Domain创建
           → dev_set_msi_domain(&dev->dev, ITS域)
 ```
 
-之后，驱动程序调用`pci_alloc_irq_vectors()`使能MSI/MSI-X时，才在
+之后，驱动程序调用pci_alloc_irq_vectors()使能MSI/MSI-X时，才在
 ITS父域之上创建per-device域：
 ```
   __pci_enable_msi_range()                     drivers/pci/msi/msi.c
@@ -391,8 +391,8 @@ ITS父域之上创建per-device域：
 
 所以：
 
-- 文档原TODO的猜测基本正确：**PCIe设备在probe时没有自己的域创建，
-  只是继承ITS父域**；真正的中断分配逻辑在`pci_alloc_irq_vectors()`
+- 文档原TODO的猜测基本正确：PCIe设备在probe时没有自己的域创建，
+  只是继承ITS父域；真正的中断分配逻辑在pci_alloc_irq_vectors()
   里，那里会先建per-device MSI/MSI-X域，再分配中断。
 - 与mbigen的区别只是：mbigen的域在probe时建；PCIe的域在MSI使能
   时建，二者都是ITS域的子域。
@@ -401,7 +401,7 @@ ITS父域之上创建per-device域：
 ---------
 
 ### 连接在mbigen下的设备
-代码主链(客户端驱动`platform_get_irq()`触发)：
+代码主链(客户端驱动platform_get_irq()触发)：
 ```
   platform_get_irq() / acpi_irq_get() / of_irq_get()
    └─ irq_create_fwspec_mapping()                    kernel/irq/irqdomain.c
@@ -426,21 +426,21 @@ ITS父域之上创建per-device域：
                └─ 三层revmap[hwirq] = irq_data
 ```
 
-- **触发硬件配置**：本阶段没有。its_device/ITT与MAPD在更早的建域
+- 触发硬件配置：本阶段没有。its_device/ITT与MAPD在更早的建域
   阶段已经完成；ITT中的EventID→LPI映射要等激活时的MAPTI。
-  唯一例外是SMMU场景：`iommu_dma_prepare_msi()`会为该向量准备
+  唯一例外是SMMU场景：iommu_dma_prepare_msi()会为该向量准备
   MSI IOVA(IOMMU页表副作用)，使设备后续写到IOVA而非物理门铃。
-- **主要数据结构建立处**：
-  - `msi_desc`：`msi_alloc_desc()`(msi.c)
-  - xarray索引：`msi_insert_desc()`(msi.c)
-  - `irq_desc`：`alloc_desc()`(irqdesc.c)
-  - 父层`irq_data`：`irq_domain_insert_irq_data()`(irqdomain.c)
-  - revmap：`irq_domain_insert_irq()`(irqdomain.c)
-  - LPI位图占用：`bitmap_find_free_region()`(its.c)
+- 主要数据结构建立处：
+  - msi_desc：msi_alloc_desc()(msi.c)
+  - xarray索引：msi_insert_desc()(msi.c)
+  - irq_desc：alloc_desc()(irqdesc.c)
+  - 父层irq_data：irq_domain_insert_irq_data()(irqdomain.c)
+  - revmap：irq_domain_insert_irq()(irqdomain.c)
+  - LPI位图占用：bitmap_find_free_region()(its.c)
 
 ### PCIe设备
 
-`pci_alloc_irq_vectors()`触发，MSI与MSI-X分开：
+pci_alloc_irq_vectors()触发，MSI与MSI-X分开：
 
 ```
   __pci_enable_msi_range() / __pci_enable_msix_range()
@@ -483,22 +483,22 @@ ITS父域之上创建per-device域：
 
 要点：
 
-- **PCIe的“分配”阶段已经包含激活**(ACTIVATE_EARLY)，因此MSI地址/
-  数据在`pci_alloc_irq_vectors()`里就写进了设备；这与mbigen场景
+- PCIe的“分配”阶段已经包含激活(ACTIVATE_EARLY)，因此MSI地址/
+  数据在pci_alloc_irq_vectors()里就写进了设备；这与mbigen场景
   “分配不写硬件、激活才写”明显不同。
 - MSI多向量只写一次消息(设备硬件在data低位加向量号)；
   MSI-X每个表项独立写。
-- **触发硬件配置/表建立处**：
+- 触发硬件配置/表建立处：
   - ITS ITT与MAPD：建域阶段
   - ITT的EventID→LPI(MAPTI)：分配阶段的早期激活
   - PCI MSI Cap / MSI-X表项：分配阶段的早期激活
-- **主要数据结构建立处**：
-  - per-device MSI domain：`msi_create_device_irq_domain()`
-  - `msi_desc`(MSI一个、MSI-X每向量一个)：PCI核心msi_setup_msi_desc /
+- 主要数据结构建立处：
+  - per-device MSI domain：msi_create_device_irq_domain()
+  - msi_desc(MSI一个、MSI-X每向量一个)：PCI核心msi_setup_msi_desc /
     msix_setup_msi_descs
-  - MSI-X表映射：`msix_map_region()` → `dev->msix_base`
-  - `desc->pci.mask_base / msix_ctrl / msi_mask`
-  - `desc->msg`：`__pci_write_msi_msg()`中缓存(msi.c)
+  - MSI-X表映射：msix_map_region() → dev->msix_base
+  - desc->pci.mask_base / msix_ctrl / msi_mask
+  - desc->msg：__pci_write_msi_msg()中缓存(msi.c)
 
 
 中断激活
@@ -506,7 +506,7 @@ ITS父域之上创建per-device域：
 
 ### 连接在mbigen下的设备
 
-由客户端`request_irq()`触发：
+由客户端request_irq()触发：
 
 ```
   request_threaded_irq()
@@ -538,8 +538,8 @@ ITS父域之上创建per-device域：
 
 ### PCIe设备
 
-PCIe已在`pci_alloc_irq_vectors()`完成激活(ACTIVATE_EARLY)；
-`request_irq()`主要只做“放行”：
+PCIe已在pci_alloc_irq_vectors()完成激活(ACTIVATE_EARLY)；
+request_irq()主要只做“放行”：
 ```
   request_threaded_irq()
    └─ __setup_irq()
@@ -568,7 +568,7 @@ PCIe已在`pci_alloc_irq_vectors()`完成激活(ACTIVATE_EARLY)；
   LPI property使能    request_irq时            request_irq时
 ```
 
-释放方向同理：`free_irq()` → deactivate → ITS DISCARD，PCI侧把对应
+释放方向同理：free_irq() → deactivate → ITS DISCARD，PCI侧把对应
 向量重新mask；消息本身不需要清除——ITS侧的(DevID, EventID)映射
 已经删除，残留消息不会再命中。
 
@@ -608,7 +608,7 @@ PCIe已在`pci_alloc_irq_vectors()`完成激活(ACTIVATE_EARLY)；
 
 关于这几个问题的说明：
 
-- handle_fasteoi_irq是**irq_desc的flow handler**，不属于某一层domain。
+- handle_fasteoi_irq是irq_desc的flow handler，不属于某一层domain。
   它在分配中断时由GIC域设置(gic_irq_domain_map →
   irq_domain_set_info(..., handle_fasteoi_irq))，存放在
   irq_desc->handle_irq；入口generic_handle_domain_irq()查到desc后
@@ -620,8 +620,8 @@ PCIe已在`pci_alloc_irq_vectors()`完成激活(ACTIVATE_EARLY)；
   挂到desc->action。handle_fasteoi_irq → handle_irq_event()遍历
   desc->action链调用它。它与irq_domain层无关，是中断处理的终点。
 
-- handle_fasteoi_irq里的chip来自desc->irq_data.chip，即**最外层
-  irq_data的chip**：mbigen场景是mbigen-v2 chip，PCI场景是
+- handle_fasteoi_irq里的chip来自desc->irq_data.chip，即最外层
+  irq_data的chip：mbigen场景是mbigen-v2 chip，PCI场景是
   PCI-MSI / PCI-MSIX chip。外设本身没有irq_chip；chip在分配阶段由
   msi_init → irq_domain_set_hwirq_and_chip()装到对应层的irq_data上。
 
@@ -631,7 +631,7 @@ PCIe已在`pci_alloc_irq_vectors()`完成激活(ACTIVATE_EARLY)；
   才做deactivate。跳过某一层就可能漏掉该层的硬件状态清理。
 
 - 电平源未撤时，mbigen会再次发doorbell，形成再次中断；
-  `CLEAR`只清mbigen自身锁存，源由外设驱动清除。
+  CLEAR只清mbigen自身锁存，源由外设驱动清除。
 - 边沿中断只触发一次。
 
 ### PCIe设备
@@ -645,7 +645,7 @@ PCIe已在`pci_alloc_irq_vectors()`完成激活(ACTIVATE_EARLY)；
    → ITS查ITT → LPI → redistributor → CPU
 ```
 
-软件路径：与mbigen共用GIC入口，只是`irq_desc`的最外层chip不同：
+软件路径：与mbigen共用GIC入口，只是irq_desc的最外层chip不同：
 ```
   gic_handle_irq → IAR → revmap → handle_fasteoi_irq
    ├─ action->handler(PCI驱动)
@@ -658,12 +658,12 @@ PCIe已在`pci_alloc_irq_vectors()`完成激活(ACTIVATE_EARLY)；
 - mask/unmask：
   - MSI：写设备的MSI Mask Bits(若支持)；
   - MSI-X：写表项Vector Control的Mask位(先mask再改表项)。
-  - 父层LPI的mask由startup/shutdown的`cond_startup_parent()`
-    处理(`MSI_FLAG_PCI_MSI_MASK_PARENT`)。
-- PCI模板的chip带`IRQCHIP_ONESHOT_SAFE`，线程化中断时省去mask
+  - 父层LPI的mask由startup/shutdown的cond_startup_parent()
+    处理(MSI_FLAG_PCI_MSI_MASK_PARENT)。
+- PCI模板的chip带IRQCHIP_ONESHOT_SAFE，线程化中断时省去mask
   往返。
 - 设备MSI-X表项更新必须先mask，这是PCI规范要求；Linux在
-  `pci_write_msg_msix()`中自动处理。
+  pci_write_msg_msix()中自动处理。
 
 ### 两类场景运行期对比
 
