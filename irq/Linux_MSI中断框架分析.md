@@ -118,11 +118,11 @@ _SB.MBI0表示HNS0接到如上定义的mbigen，中断列表里的数字是mbige
 
 4) Linux侧对应关系
 ```
-  MADT          → GIC domain、每个ITS hardware的ITS domain
-  IORT          → (a) mbigen设备->dev.msi.domain = ITS父域
+  MADT          -> GIC domain、每个ITS hardware的ITS domain
+  IORT          -> (a) mbigen设备->dev.msi.domain = ITS父域
                   (b) 建域时取DeviceID
-  DSDT MBI0     → 驱动匹配HISI0152 + num-pins + 寄存器窗口
-  DSDT HNS0     → platform_get_irq时由ResourceSource找到mbigen设备
+  DSDT MBI0     -> 驱动匹配HISI0152 + num-pins + 寄存器窗口
+  DSDT HNS0     -> platform_get_irq时由ResourceSource找到mbigen设备
 ```
 
 ### 场景二：PCIe
@@ -160,24 +160,24 @@ RID→DeviceID映射和ITS拓扑。
 4) Linux侧对应关系
 ```
  host bridge注册：
-     pci_set_bus_msi_domain() → pci_host_bridge_acpi_msi_domain()
-       → IORT提供的fwnode → irq_find_matching_fwnode(DOMAIN_BUS_PCI_MSI)
-       → bus->dev.msi.domain = ITS父域
+     pci_set_bus_msi_domain() -> pci_host_bridge_acpi_msi_domain()
+       -> IORT提供的fwnode -> irq_find_matching_fwnode(DOMAIN_BUS_PCI_MSI)
+       -> bus->dev.msi.domain = ITS父域
 
  设备枚举：
-     pci_device_add() → pci_set_msi_domain()
-       → dev->msi.domain = 外设自己的域(若有固件覆盖)，否则继承bus->dev.msi.domain
+     pci_device_add() -> pci_set_msi_domain()
+       -> dev->msi.domain = 外设自己的域(若有固件覆盖)，否则继承bus->dev.msi.domain
 
  MSI分配：
      its_pci_msi_prepare()
-       |─ 校验dev_is_pci()
-       |─ 处理DMA alias：
+       |- 校验dev_is_pci()
+       |- 处理DMA alias：
        |  pci_for_each_dma_alias()找到实际出现在总线上的RID(桥后设备/多功能设备
        |  可能共用同一个RID)。若alias设备不是自己，统计其下所有外设的向量数，
        |  并把该ITS DevID标记为共享(MSI_ALLOC_FLAGS_PROXY_DEVICE)
-       |─ pci_msi_domain_get_msi_rid() → iort_msi_map_id(RID) → 固件映射后的DeviceID
-       |─ nvec = max(nvec, alias_count)，向上取2的幂，DeviceID为0(DevID未接线的系统)时至少32
-       └─ 调ITS父域的msi_prepare：建/复用its_device、ITT、预留LPI区间
+       |- pci_msi_domain_get_msi_rid() -> iort_msi_map_id(RID) -> 固件映射后的DeviceID
+       |- nvec = max(nvec, alias_count)，向上取2的幂，DeviceID为0(DevID未接线的系统)时至少32
+       +- 调ITS父域的msi_prepare：建/复用its_device、ITT、预留LPI区间
 ```
 
 基本数据结构
@@ -185,25 +185,25 @@ RID→DeviceID映射和ITS拓扑。
 
 ### 1) Domain树
 ```
- GIC domain (root)                      ← 全局唯一
-   │  ops = gic_irq_domain_ops
-   │  chip= gic_eoimode1_chip
-   │  parent = NULL, root = 自己
-   │
-   └─ ITS domain ×N                     ← 每个ITS设备一个
+ GIC domain (root)                      <- 全局唯一
+   |  ops = gic_irq_domain_ops
+   |  chip= gic_eoimode1_chip
+   |  parent = NULL, root = 自己
+   |
+   +- ITS domain ×N                     <- 每个ITS设备一个
         fwnode    = ITS的fwnode
         ops       = its_domain_ops
         host_data = msi_domain_info { ops=its_msi_domain_ops, data=its_node }
         msi_parent_ops = gic_v3_its_msi_parent_ops
         parent    = GIC domain
-          │
-          ├── mbigen外设域
-          │     fwnode    = MBI0设备节点
-          │     chip_data = mbigen寄存器基址
-          │     chip     = mbigen-v2
-          │     (每个mbigen chip建一个域)
-          │
-          └── PCI外设MSI/MSIX域
+          |
+          |-- mbigen外设域
+          |     fwnode    = MBI0设备节点
+          |     chip_data = mbigen寄存器基址
+          |     chip     = mbigen-v2
+          |     (每个mbigen chip建一个域)
+          |
+          +-- PCI外设MSI/MSIX域
                 fwnode = dev->fwnode
                 chip   = PCI-MSI / PCI-MSIX
                 (每个PCIe设备一个域;probe时不创建,MSI使能时才创建)
@@ -212,17 +212,17 @@ RID→DeviceID映射和ITS拓扑。
 ### 2) ITS内部数据结构(两类场景共用)
 ```
   its_node                        // 每个its_node对应一个ITS硬件实例
-   ├─ base                        // ITS寄存器基地址
-   ├─ cmd queue(CBASER/CREADR/CWRITER)
-   ├─ tables[BASER] ──► Device Table(DTE，内存)
-   ├─ collections[cpu] { col_id, target_address }
-   └─ its_device_list
-        └─ its_device             // 发给这个ITS MSI的外设，也就是PCI设备或者mbigen
-             ├─ device_id
-             ├─ itt ──► ITT内存
-             └─ event_map {
+   |- base                        // ITS寄存器基地址
+   |- cmd queue(CBASER/CREADR/CWRITER)
+   |- tables[BASER] --> Device Table(DTE，内存)
+   |- collections[cpu] { col_id, target_address }
+   +- its_device_list
+        +- its_device             // 发给这个ITS MSI的外设，也就是PCI设备或者mbigen
+             |- device_id
+             |- itt --> ITT内存
+             +- event_map {
                    lpi_map,       // 本设备占用的LPI位图
-                   col_map,       // EventID → CPU
+                   col_map,       // EventID -> CPU
                    lpi_base,
                    nr_lpis
                 }
@@ -231,58 +231,44 @@ RID→DeviceID映射和ITS拓扑。
 ### 3) 每个中断
 ```
   irq_desc(virq)
-   ├─ irq_data#1(mbigen或PCI chip)
-   │     └─ parent_data ─► irq_data#2(ITS chip)
-   │                          └─ parent_data ─► irq_data#3(GIC chip)
-   ├─ handle_irq = handle_fasteoi_irq
-   ├─ action ──► irqaction ──► 驱动handler
-   └─ irq_common_data.msi_desc ──► msi_desc
-
+   |- irq_data#1(mbigen或PCI chip)
+   |     +- parent_data -> irq_data#2(ITS chip)
+   |                          +- parent_data -> irq_data#3(GIC chip)
+   |- handle_irq = handle_fasteoi_irq
+   |- action --> irqaction --> 驱动handler
+   +- irq_common_data.msi_desc --> msi_desc
+```
 每层domain各自的revmap：hwirq → irq_data，各个domain的hwirq是：mbigen域为pin号，
 ITS/GIC域为LPI号。
 
-  dev->msi.data->__domains[0] = { domain, store(xarray) }
-      store[msi_index] ──► msi_desc {
-            irq, msi_index, nvec_used,
-            data.icookie,          // mbigen：type<<32 | pin
-            msg,                   // PCI：最后一次写入的消息(缓存)
-            pci {                  // 仅PCI
-                msi_mask / msix_ctrl,
-                mask_base,         // MSI-X表映射基址
-                msi_attrib,
-            }
-        }
-      msi.domain                   // 父域
 ```
-
-说明(dev / msi / data / __domains的语义)：
-(todo：这些内容整合到如上的数据结构中, 比如msi.domain就在上面直接加上)
-
-  dev
-      本MSI域所属外设的设备对象：
-        · mbigen场景：MBI0对应的platform_device
-        · PCIe场景：pci_dev内嵌的struct device
-
-  dev->msi
-      struct dev_msi_info，每个设备一份，两个字段：
-        .domain  父域(固件/总线继承来的ITS域)
-        .data    本设备的MSI记账数据
-
-  dev->msi.data
-      struct msi_device_data，由msi_setup_device_data()通过devres
-      分配，设备销毁时自动回收。内容：
-        .mutex        保护下面所有内容
-        .__domains[]  按domain id索引的数组
-
-  __domains[0]
-      MSI_DEFAULT_DOMAIN(0号域)，类型struct msi_dev_domain：
-        .domain  建在此设备上的per-device MSI域
-                 (mbigen外设域 / PCI-MSI(X)外设域)
-        .store   xarray：msi_index → msi_desc
-
-  两条链要分清：
-      dev->msi.domain                      → 共享的父域(ITS域)
-      dev->msi.data->__domains[0].domain   → 本外设自己的域
+  // 本MSI域所属外设的struct device，mbigen/PCIe设备内嵌的struct device。
+  struct device
+   // struct dev_msi_info，每个设备一份。
+   +- msi
+        // 父域：固件/总线继承来的ITS域(共享)。
+        |- domain
+        // struct msi_device_data，由msi_setup_device_data()经devres分配，设备销毁时自动回收。
+        +- data
+             // 保护以下内容。
+             |- mutex
+             // MSI_DEFAULT_DOMAIN(0号域)，struct msi_dev_domain。
+             +- __domains[0]
+                  // 本外设自己的per-device MSI域(mbigen外设域 / PCI-MSI(X)外设域)。
+                  |- domain
+                  // xarray：msi_index -> msi_desc。
+                  +- store
+                       +--> msi_desc {
+                              irq, msi_index, nvec_used,
+                              data.icookie,  // mbigen：type<<32 | pin
+                              msg,           // PCI：最后一次写入的消息(缓存)
+                              pci {          // 仅PCI
+                                  msi_mask / msix_ctrl,
+                                  mask_base, // MSI-X表映射基址
+                                  msi_attrib,
+                              }
+                          }
+```
 
 ### 4) 结构体总结
 ```
@@ -303,7 +289,7 @@ Domain创建
 ### GIC domain
 ```
   gic_init_bases()                          drivers/irqchip/irq-gic-v3.c
-    └─ gic_data.domain = irq_domain_create_tree(handle,
+    +- gic_data.domain = irq_domain_create_tree(handle,
                              &gic_irq_domain_ops, &gic_data)
          · root域，parent = NULL
          · chip = gic_eoimode1_chip(运行时按EOImode选择)
@@ -314,8 +300,8 @@ Domain创建
 每个ITS设备(ACPI MADT Generic Translator条目)probe一次：
 ```
   its_probe_one(its)                        drivers/irqchip/irq-gic-v3-its.c
-    └─ its_init_domain(its)
-        └─ msi_create_parent_irq_domain(&dom_info, &gic_v3_its_msi_parent_ops)  
+    +- its_init_domain(its)
+        +- msi_create_parent_irq_domain(&dom_info, &gic_v3_its_msi_parent_ops)  
              dom_info.fwnode    = its->fwnode_handle
              dom_info.ops       = &its_domain_ops
              dom_info.parent    = its_parent(= gic_data.domain)
@@ -334,9 +320,9 @@ Domain创建
 ### mbigen device domain
 ```
   mbigen_device_probe()                     drivers/irqchip/irq-mbigen.c
-    |─ ACPI：整个chip一个域：
+    |- ACPI：整个chip一个域：
     |     mbigen_create_device_domain(&pdev->dev, num_pins, base)
-    └─ msi_create_device_irq_domain(dev, MSI_DEFAULT_DOMAIN,
+    +- msi_create_device_irq_domain(dev, MSI_DEFAULT_DOMAIN,
                                     &mbigen_msi_template, num_pins,
                                     NULL, base)             kernel/irq/msi.c
          · parent   = dev->msi.domain(ITS域)
@@ -353,35 +339,35 @@ Domain创建
 ```
   host bridge注册：
     pci_register_host_bridge()
-      └─ pci_set_bus_msi_domain(bus)              drivers/pci/probe.c → 
-          └─ pci_host_bridge_msi_domain(bus)      
-              └─ ACPI: pci_host_bridge_acpi_msi_domain()
-                         → IORT fwnode → irq_find_matching_fwnode()
-          → dev_set_msi_domain(&bus->dev, ITS域)
+      +- pci_set_bus_msi_domain(bus)              drivers/pci/probe.c -> 
+          +- pci_host_bridge_msi_domain(bus)      
+              +- ACPI: pci_host_bridge_acpi_msi_domain()
+                         -> IORT fwnode -> irq_find_matching_fwnode()
+          -> dev_set_msi_domain(&bus->dev, ITS域)
 
   设备枚举：
     pci_device_add()                              drivers/pci/probe.c
-      └─ pci_set_msi_domain(dev)                  
-          ├─ 若固件提供外设自己的域(pci_msi_get_device_domain)则用
-          └─ 否则继承dev->bus->dev.msi.domain
-          → dev_set_msi_domain(&dev->dev, ITS域)
+      +- pci_set_msi_domain(dev)                  
+          |- 若固件提供外设自己的域(pci_msi_get_device_domain)则用
+          +- 否则继承dev->bus->dev.msi.domain
+          -> dev_set_msi_domain(&dev->dev, ITS域)
 ```
 
 之后，驱动程序调用pci_alloc_irq_vectors()使能MSI/MSI-X时，才在
 ITS父域之上创建per-device域：
 ```
   __pci_enable_msi_range()                     drivers/pci/msi/msi.c
-    └─ pci_setup_msi_device_domain(dev, nvec)  
-         → pci_create_device_domain()          drivers/pci/msi/irqdomain.c
-         → msi_create_device_irq_domain(dev, ..., &pci_msi_template, nvec)
+    +- pci_setup_msi_device_domain(dev, nvec)  
+         -> pci_create_device_domain()          drivers/pci/msi/irqdomain.c
+         -> msi_create_device_irq_domain(dev, ..., &pci_msi_template, nvec)
 
   __pci_enable_msix_range()
-    └─ pci_setup_msix_device_domain(dev, hwsize)   
-         → msi_create_device_irq_domain(dev, ..., &pci_msix_template, hwsize)
+    +- pci_setup_msix_device_domain(dev, hwsize)   
+         -> msi_create_device_irq_domain(dev, ..., &pci_msix_template, hwsize)
 
   建域内部：
     its_pci_msi_prepare()                      irq-gic-its-msi-parent.c
-      · RID → DeviceID(iort_msi_map_id)
+      · RID -> DeviceID(iort_msi_map_id)
       · nvec取整/最小值
     its_create_device()                        irq-gic-v3-its.c
       · 分配ITT、预留LPI区间、下发MAPD
@@ -402,26 +388,26 @@ ITS父域之上创建per-device域：
 代码主链(客户端驱动platform_get_irq()触发)：
 ```
   platform_get_irq() / acpi_irq_get()
-   └─ irq_create_fwspec_mapping()                    kernel/irq/irqdomain.c
-       ├─ irq_find_matching_fwspec(DOMAIN_BUS_ANY)   
-       │    → fwnode相等匹配到mbigen device domain
-       ├─ mbigen_domain_translate()                  irq-mbigen.c
-       │    → hwirq = pin，校验64..1407与触发类型
-       ├─ irq_domain_is_msi_device() → 走wired专用分配
-       └─ msi_device_domain_alloc_wired()            kernel/irq/msi.c
-           ├─ msi_desc = kzalloc + xarray分配索引
-           │    icookie = (type << 32) | pin
-           ├─ mbigen_domain_set_desc()               irq-mbigen.c
-           │    → alloc_arg.hwirq = pin
-           └─ __irq_domain_alloc_irqs(mbigen, ...)   irqdomain.c
-               ├─ irq_desc + 每CPU统计 + 亲和掩码
-               ├─ 父层irq_data(ITS、GIC)
-               ├─ ITS分配：its_alloc_device_irq()    gic-v3-its.c
-               │    bitmap_find_free_region(lpi_map) → LPI号
-               │    EventID = LPI号 - lpi_base
-               ├─ GIC层：irq_data + handle_fasteoi_irq
-               ├─ mbigen层：irq_data(pin/chip/base)
-               └─ 三层revmap[hwirq] = irq_data
+   +- irq_create_fwspec_mapping()                    kernel/irq/irqdomain.c
+       |- irq_find_matching_fwspec(DOMAIN_BUS_ANY)   
+       |    -> fwnode相等匹配到mbigen device domain
+       |- mbigen_domain_translate()                  irq-mbigen.c
+       |    -> hwirq = pin，校验64..1407与触发类型
+       |- irq_domain_is_msi_device() -> 走wired专用分配
+       +- msi_device_domain_alloc_wired()            kernel/irq/msi.c
+           |- msi_desc = kzalloc + xarray分配索引
+           |    icookie = (type << 32) | pin
+           |- mbigen_domain_set_desc()               irq-mbigen.c
+           |    -> alloc_arg.hwirq = pin
+           +- __irq_domain_alloc_irqs(mbigen, ...)   irqdomain.c
+               |- irq_desc + 每CPU统计 + 亲和掩码
+               |- 父层irq_data(ITS、GIC)
+               |- ITS分配：its_alloc_device_irq()    gic-v3-its.c
+               |    bitmap_find_free_region(lpi_map) -> LPI号
+               |    EventID = LPI号 - lpi_base
+               |- GIC层：irq_data + handle_fasteoi_irq
+               |- mbigen层：irq_data(pin/chip/base)
+               +- 三层revmap[hwirq] = irq_data
 ```
 
 - 触发硬件配置：本阶段没有。its_device/ITT与MAPD在更早的建域
@@ -442,37 +428,37 @@ pci_alloc_irq_vectors()触发，MSI与MSI-X分开：
 
 ```
   __pci_enable_msi_range() / __pci_enable_msix_range()
-   │
-   ├─ 1. msi_setup_device_data(dev)                 kernel/irq/msi.c
-   │       → dev->msi.data + 空xarray
-   │
-   ├─ 2. pci_setup_msi_device_domain(dev, nvec)
-   │    / pci_setup_msix_device_domain(dev, hwsize) drivers/pci/msi/irqdomain.c
-   │       → msi_create_device_irq_domain(PCI-MSI / PCI-MSIX模板)
-   │       → its_pci_msi_prepare()(RID→DevID、nvec)
-   │       → its_create_device()：ITT + LPI区间 + MAPD     [硬件：MAPD]
-   │
-   ├─ 3. 建立msi_desc
-   │    MSI  ：msi_setup_msi_desc() → 一个desc，nvec_used = nvec
-   │    MSI-X：msix_map_region() ioremap表
-   │           msix_setup_msi_descs() → 每个表项一个desc
-   │           desc->pci.mask_base = dev->msix_base
-   │
-   ├─ 4. pci_msi_setup_msi_irqs()                   irqdomain.c
-   │       → msi_domain_alloc_irqs_all_locked()
-   │       → 对每个desc：
-   │           set_desc：arg->hwirq = desc->msi_index
-   │           __irq_domain_alloc_irqs()
-   │             ├─ ITS分配LPI/EventID
-   │             ├─ GIC层irq_data
-   │             ├─ PCI层irq_data(PCI-MSI / PCI-MSIX chip)
-   │             └─ revmap
-   │
-   └─ 5. 早期激活(PCI模板带MSI_FLAG_ACTIVATE_EARLY)
-           msi_init_virq → irq_domain_activate_irq
-             ├─ ITS：MAPTI                          [硬件：ITT]
-             ├─ compose：addr = GITS_TRANSLATER，data = EventID
-             └─ PCI chip write_msi_msg
+   |
+   |- 1. msi_setup_device_data(dev)                 kernel/irq/msi.c
+   |       -> dev->msi.data + 空xarray
+   |
+   |- 2. pci_setup_msi_device_domain(dev, nvec)
+   |    / pci_setup_msix_device_domain(dev, hwsize) drivers/pci/msi/irqdomain.c
+   |       -> msi_create_device_irq_domain(PCI-MSI / PCI-MSIX模板)
+   |       -> its_pci_msi_prepare()(RID->DevID、nvec)
+   |       -> its_create_device()：ITT + LPI区间 + MAPD     [硬件：MAPD]
+   |
+   |- 3. 建立msi_desc
+   |    MSI  ：msi_setup_msi_desc() -> 一个desc，nvec_used = nvec
+   |    MSI-X：msix_map_region() ioremap表
+   |           msix_setup_msi_descs() -> 每个表项一个desc
+   |           desc->pci.mask_base = dev->msix_base
+   |
+   |- 4. pci_msi_setup_msi_irqs()                   irqdomain.c
+   |       -> msi_domain_alloc_irqs_all_locked()
+   |       -> 对每个desc：
+   |           set_desc：arg->hwirq = desc->msi_index
+   |           __irq_domain_alloc_irqs()
+   |             |- ITS分配LPI/EventID
+   |             |- GIC层irq_data
+   |             |- PCI层irq_data(PCI-MSI / PCI-MSIX chip)
+   |             +- revmap
+   |
+   +- 5. 早期激活(PCI模板带MSI_FLAG_ACTIVATE_EARLY)
+           msi_init_virq -> irq_domain_activate_irq
+             |- ITS：MAPTI                          [硬件：ITT]
+             |- compose：addr = GITS_TRANSLATER，data = EventID
+             +- PCI chip write_msi_msg
                   MSI  ：写配置空间MSI Cap的地址/数据    [硬件]
                   MSI-X：写BAR里MSI-X表项(先mask)       [硬件]
        MSI  ：最后pci_msi_set_enable(dev, 1)
@@ -508,27 +494,27 @@ pci_alloc_irq_vectors()触发，MSI与MSI-X分开：
 
 ```
   request_threaded_irq()
-   └─ __setup_irq()
-       ├─ __irq_set_trigger()
-       │    └─ mbigen_set_type()                     irq-mbigen.c
-       │         → 写TYPE寄存器(level/edge)          [硬件]
-       ├─ irq_activate() → irq_domain_activate_irq()
-       │    └─ __irq_domain_activate_irq()(先父后子)
-       │        ├─ ITS：its_irq_domain_activate()     its.c
-       │        │    ├─ col_map[event] = cpu
-       │        │    └─ MAPTI(DevID,EventID)→(LPI,col) [硬件：ITT]
-       │        └─ mbigen：msi_domain_activate()
-       │             ├─ compose(ITS提供)：
-       │             │    msg = {GITS_TRANSLATER, EventID}
-       │             └─ mbigen_write_msi_msg()
-       │                  → VECTOR[21] = EventID    [硬件]
-       ├─ irq_startup()
-       │    ├─ irq_enable → unmask
-       │    │    └─ its_unmask_irq()
-       │    │         → LPI property使能 + INV          [硬件内存表]
-       │    └─ irq_setup_affinity()
-       │         └─ its_set_affinity → MOVI(需要时)   [硬件]
-       └─ action挂到desc->action
+   +- __setup_irq()
+       |- __irq_set_trigger()
+       |    +- mbigen_set_type()                     irq-mbigen.c
+       |         -> 写TYPE寄存器(level/edge)          [硬件]
+       |- irq_activate() -> irq_domain_activate_irq()
+       |    +- __irq_domain_activate_irq()(先父后子)
+       |        |- ITS：its_irq_domain_activate()     its.c
+       |        |    |- col_map[event] = cpu
+       |        |    +- MAPTI(DevID,EventID)->(LPI,col) [硬件：ITT]
+       |        +- mbigen：msi_domain_activate()
+       |             |- compose(ITS提供)：
+       |             |    msg = {GITS_TRANSLATER, EventID}
+       |             +- mbigen_write_msi_msg()
+       |                  -> VECTOR[21] = EventID    [硬件]
+       |- irq_startup()
+       |    |- irq_enable -> unmask
+       |    |    +- its_unmask_irq()
+       |    |         -> LPI property使能 + INV          [硬件内存表]
+       |    +- irq_setup_affinity()
+       |         +- its_set_affinity -> MOVI(需要时)   [硬件]
+       +- action挂到desc->action
 ```
 
 - 顺序：TYPE → MAPTI → VECTOR → LPI使能；
@@ -540,19 +526,19 @@ PCIe已在pci_alloc_irq_vectors()完成激活(ACTIVATE_EARLY)；
 request_irq()主要只做“放行”：
 ```
   request_threaded_irq()
-   └─ __setup_irq()
-       ├─ irq_activate()
-       │    → 已激活(IRQD_ACTIVATED)→ 跳过，不重写消息
-       ├─ irq_startup()
-       │    ├─ pci_irq_startup_msi() / pci_irq_startup_msix()
-       │    │    ├─ 清设备侧mask
-       │    │    │    MSI  ：清MSI Mask Bits               [硬件]
-       │    │    │    MSI-X：清Vector Control的Mask位      [硬件]
-       │    │    └─ cond_startup_parent()
-       │    │         → irq_chip_unmask_parent()
-       │    │              → ITS：LPI property使能 + INV    [硬件内存表]
-       │    └─ affinity：ITS MOVI(ARM64下消息不变)
-       └─ action挂到desc->action
+   +- __setup_irq()
+       |- irq_activate()
+       |    -> 已激活(IRQD_ACTIVATED)-> 跳过，不重写消息
+       |- irq_startup()
+       |    |- pci_irq_startup_msi() / pci_irq_startup_msix()
+       |    |    |- 清设备侧mask
+       |    |    |    MSI  ：清MSI Mask Bits               [硬件]
+       |    |    |    MSI-X：清Vector Control的Mask位      [硬件]
+       |    |    +- cond_startup_parent()
+       |    |         -> irq_chip_unmask_parent()
+       |    |              -> ITS：LPI property使能 + INV    [硬件内存表]
+       |    +- affinity：ITS MOVI(ARM64下消息不变)
+       +- action挂到desc->action
 ```
 
 与mbigen的差别：
@@ -579,29 +565,29 @@ request_irq()主要只做“放行”：
 硬件路径：
 ```
   外设pin有效
-   → mbigen按VECTOR内容发起MSI写：
+   -> mbigen按VECTOR内容发起MSI写：
         地址 = 内建doorbell(GITS_TRANSLATER)
         data = EventID
         源   = 预设DeviceID
-   → ITS查DTE[DevID] → ITT[EventID] → {LPI, collection}
-   → 对应redistributor置LPI pending
-   → CPU收到中断
+   -> ITS查DTE[DevID] -> ITT[EventID] -> {LPI, collection}
+   -> 对应redistributor置LPI pending
+   -> CPU收到中断
 ```
 
 软件路径：
 ```
-  el1_irq → gic_handle_irq()                       irq-gic-v3.c
-   ├─ gic_read_iar()读ICC_IAR1_EL1 → LPI号
-   │    (硬件清pending、置active)
-   ├─ gic_complete_ack() → ICC_EOIR1_EL1(优先级下降)
-   └─ generic_handle_domain_irq(GIC域, LPI)
-       └─ 查GIC域revmap[LPI] → irq_desc
-           └─ handle_fasteoi_irq()
-               ├─ 驱动handler(action->handler)
-               └─ chip->irq_eoi = mbigen_eoi_irq()
-                    ├─ 写mbigen CLEAR寄存器(清pin锁存)      [硬件]
-                    └─ irq_chip_eoi_parent()
-                         → ITS → GIC(LPI无需DIR，直接返回)
+  el1_irq -> gic_handle_irq()                       irq-gic-v3.c
+   |- gic_read_iar()读ICC_IAR1_EL1 -> LPI号
+   |    (硬件清pending、置active)
+   |- gic_complete_ack() -> ICC_EOIR1_EL1(优先级下降)
+   +- generic_handle_domain_irq(GIC域, LPI)
+       +- 查GIC域revmap[LPI] -> irq_desc
+           +- handle_fasteoi_irq()
+               |- 驱动handler(action->handler)
+               +- chip->irq_eoi = mbigen_eoi_irq()
+                    |- 写mbigen CLEAR寄存器(清pin锁存)      [硬件]
+                    +- irq_chip_eoi_parent()
+                         -> ITS -> GIC(LPI无需DIR，直接返回)
 ```
 
 关于这几个问题的说明：
@@ -640,17 +626,17 @@ request_irq()主要只做“放行”：
         地址 = ITS doorbell(或SMMU场景下的IOVA)
         data = EventID
         源   = 设备RID(经互连/SMMU映射成IORT规定的DevID)
-   → ITS查ITT → LPI → redistributor → CPU
+   -> ITS查ITT -> LPI -> redistributor -> CPU
 ```
 
 软件路径：与mbigen共用GIC入口，只是irq_desc的最外层chip不同：
 ```
-  gic_handle_irq → IAR → revmap → handle_fasteoi_irq
-   ├─ action->handler(PCI驱动)
-   └─ irq_eoi：
+  gic_handle_irq -> IAR -> revmap -> handle_fasteoi_irq
+   |- action->handler(PCI驱动)
+   +- irq_eoi：
         PCI-MSI/PCI-MSIX chip无自定义eoi
-          → msi_lib补的irq_chip_eoi_parent
-          → ITS → GIC(LPI无DIR)
+          -> msi_lib补的irq_chip_eoi_parent
+          -> ITS -> GIC(LPI无DIR)
 ```
 
 - mask/unmask：
@@ -697,6 +683,6 @@ request_irq()主要只做“放行”：
   PCI device域创建         drivers/pci/msi/irqdomain.c
   PCI消息写入              drivers/pci/msi/msi.c
   MSI-X表映射              drivers/pci/msi/msi.c
-  RID→DeviceID             drivers/pci/msi/irqdomain.c
+  RID->DeviceID             drivers/pci/msi/irqdomain.c
 ```
 
