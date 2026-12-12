@@ -42,7 +42,7 @@ MSI相关的场景可以归为两大类：
      +--------+                
 ```
 ITS/GIC详细逻辑可以参考[这里](https://wangzhou.github.io/ARM-GIC硬件逻辑总结/)。device MSI中断的信息包括哪个设备、设备上的哪个中断、
-以及发给哪个ITS。设备信息一般是硬件定死的，通过ACPI/DTS把这个信息告诉内核，设备
+以及发给哪个ITS。设备信息一般是硬件定死的，通过ACPI把这个信息告诉内核，设备
 上的中断信息以及发送目的ITS信息，需要软件配置到设备或者mbigen上，PCI设备(PCIe/PCI)
 和通过mbigen发送MSI的情况，这里的配置有所不同。
 
@@ -198,10 +198,10 @@ RID→DeviceID映射和ITS拓扑。
         parent    = GIC domain
           │
           ├── mbigen外设域
-          │     fwnode    = intc子节点
+          │     fwnode    = MBI0设备节点
           │     chip_data = mbigen寄存器基址
           │     chip     = mbigen-v2
-          │     (OF:每个intc子节点建一个域;ACPI:整个chip建一个域)
+          │     (每个mbigen chip建一个域)
           │
           └── PCI外设MSI/MSIX域
                 fwnode = dev->fwnode
@@ -260,8 +260,7 @@ ITS/GIC域为LPI号。
 
   dev
       本MSI域所属外设的设备对象：
-        · mbigen场景：OF下intc子节点对应的platform_device；
-          ACPI下MBI0对应的platform_device
+        · mbigen场景：MBI0对应的platform_device
         · PCIe场景：pci_dev内嵌的struct device
 
   dev->msi
@@ -341,7 +340,7 @@ Domain创建
                                     &mbigen_msi_template, num_pins,
                                     NULL, base)             kernel/irq/msi.c
          · parent   = dev->msi.domain(ITS域)
-         · fwnode   = dev->fwnode(客户端interrupt-parent指向的节点)
+         · fwnode   = dev->fwnode(MBI0设备节点)
          · chip     = mbigen-v2
          · hwsize   = num_pins
          · 内部：init_dev_msi_info()让ITS接管msi_prepare，并在建域时建its_device/ITT/MAPD
@@ -356,7 +355,6 @@ Domain创建
     pci_register_host_bridge()
       └─ pci_set_bus_msi_domain(bus)              drivers/pci/probe.c → 
           └─ pci_host_bridge_msi_domain(bus)      
-              ├─ OF  : of_msi_get_domain(..., DOMAIN_BUS_PCI_MSI)
               └─ ACPI: pci_host_bridge_acpi_msi_domain()
                          → IORT fwnode → irq_find_matching_fwnode()
           → dev_set_msi_domain(&bus->dev, ITS域)
@@ -383,7 +381,7 @@ ITS父域之上创建per-device域：
 
   建域内部：
     its_pci_msi_prepare()                      irq-gic-its-msi-parent.c
-      · RID → DeviceID(iort_msi_map_id / of_msi_xlate)
+      · RID → DeviceID(iort_msi_map_id)
       · nvec取整/最小值
     its_create_device()                        irq-gic-v3-its.c
       · 分配ITT、预留LPI区间、下发MAPD
@@ -403,7 +401,7 @@ ITS父域之上创建per-device域：
 ### 连接在mbigen下的设备
 代码主链(客户端驱动platform_get_irq()触发)：
 ```
-  platform_get_irq() / acpi_irq_get() / of_irq_get()
+  platform_get_irq() / acpi_irq_get()
    └─ irq_create_fwspec_mapping()                    kernel/irq/irqdomain.c
        ├─ irq_find_matching_fwspec(DOMAIN_BUS_ANY)   
        │    → fwnode相等匹配到mbigen device domain
