@@ -468,3 +468,5 @@ ublk
 lsmem
 虚机迁移，Pre-copy和Post-copy
 
+mbigen和中断子系统
+memmap和内存上报
