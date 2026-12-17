@@ -176,3 +176,26 @@ HDBSS的软件buffer是per-vCPU的，软件需要为每个vCPU分配相应的HDB
 上的kvm_vcpu_mark_page_dirty接口。
 
 目前，HDBSS的KVM支持还是上传中，具体逻辑可以参考[这里](https://lkml.org/lkml/2025/11/21/560)。
+
+测试HDBSS
+----------
+
+HDBSS可以提升标脏时guest内的性能，所以可以在打开和关闭HDBSS的时候分别测试guest内
+业务的性能。标脏的时候，对于已经标记为脏页的页，guest直接访问(KVM trap标脏的情况，
+也就是关闭HDBSS的传统标脏)，所以如果两次标脏时间间隔长的话，guest访问的页很多都是
+脏页，开关HDBSS将不会有性能差异。
+
+QEMU可以通过热迁移参数max-bandwidth配置迁出端的最大数据迁移带宽，QEMU根据guest
+脏页产生的速度和最大数据迁移带宽计算脏页迁移的频率，当脏页产生的速度一定时，max-bandwidth
+越大，脏页迁移的频率就越低，HDBSS的优化效果也就越小。所以，可以把max-bandwidth
+稍微调节的小一点，去观察HDBSS的优化效果。
+
+
+
+
+
+
+
+
+
+
