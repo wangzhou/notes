@@ -209,7 +209,7 @@ RID→DeviceID映射和ITS拓扑。
                 (每个PCIe设备一个域;probe时不创建,MSI使能时才创建)
 ```
 
-### 2) ITS内部数据结构(两类场景共用)
+### 2) ITS内部数据结构
 ```
   its_node                        // 每个its_node对应一个ITS硬件实例
    |- base                        // ITS寄存器基地址
@@ -230,10 +230,13 @@ RID→DeviceID映射和ITS拓扑。
 
 ### 3) 每个中断
 ```
-  irq_desc(virq)
-   |- irq_data#1(mbigen或PCI chip)
-   |     +- parent_data -> irq_data#2(ITS chip)
-   |                          +- parent_data -> irq_data#3(GIC chip)
+  irq_desc (virq)                 // linux系统维度的irq描述符
+   |- irq_data                    // 每个中断一个
+   |     +- chip (mbigen或PCI chip)
+   |     +- parent_data -> irq_data
+   |                          +- chip (ITS chip)
+   |                          +- parent_data -> irq_data
+   |                                               +- chip (GIC chip)
    |- handle_irq = handle_fasteoi_irq
    |- action --> irqaction --> 驱动handler
    +- irq_common_data.msi_desc --> msi_desc
@@ -242,18 +245,18 @@ RID→DeviceID映射和ITS拓扑。
 ITS/GIC域为LPI号。
 
 ```
- struct device             // 本MSI域所属外设的struct device，mbigen/PCIe设备内嵌的struct device
-   +-> msi                 // struct dev_msi_info，每个设备一份
-     +-> domain            // 父域：固件/总线继承来的ITS域(共享)
-     +-> data              // struct msi_device_data，由msi_setup_device_data()分配，设备销毁时自动回收
-       +-> __domains[0]    // MSI_DEFAULT_DOMAIN(0号域)，struct msi_dev_domain
-         +-> domain        // 本外设自己的per-device MSI域(mbigen外设域 / PCI-MSI(X)外设域)
-         +-> store         // 是一个xarray，保存这个domain上的所有MSI的msi_desc
-           +-> msi_desc {  // 表示一个MSI的信息，对于PCI MSI(不是MSI-X)表示连续的多个MSI
-                 irq, msi_index, nvec_used
-                 write_msi_msg  // 
-                 ...
-               }
+struct device                          // 本MSI域所属外设的struct device，mbigen/PCIe设备内嵌的struct device
+  +-> dev_msi_info msi                 // 每个设备一份
+    +-> irq_domain *domain             // 父域：固件/总线继承来的ITS域(共享)
+    +-> msi_device_data *data          // 由msi_setup_device_data()分配，设备销毁时自动回收
+      +-> msi_dev_domain __domains[0]  // MSI_DEFAULT_DOMAIN(0号域)
+        +-> irq_domain *domain         // 本外设自己的per-device MSI域(mbigen外设域 / PCI-MSI(X)外设域)
+        +-> xarray store               // 是一个xarray，保存这个domain上的所有MSI的msi_desc
+          +-> msi_desc {               // 表示一个MSI的信息，对于PCI MSI(不是MSI-X)表示连续的多个MSI
+                irq, msi_index, nvec_used
+                write_msi_msg          // 回调函数，
+                ...
+              }
 ```
 
 ### 4) 结构体总结
