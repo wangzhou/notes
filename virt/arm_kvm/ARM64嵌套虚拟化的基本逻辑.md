@@ -6,6 +6,7 @@
 - v0.6 2026.08.23 整理TLBI的逻辑
 - v0.7 2026.08.25 整理TLBI的逻辑以及中断的逻辑
 - v0.8 2026.10.06 重写vEL2寄存器模拟这一章
+- v0.9 2027.01.02 ...
 
 简介：梳理ARM64 nested virtualization的基本逻辑，本文梳理架构逻辑，代码在其他文章里梳理。
 
@@ -58,6 +59,8 @@ NV性能很差，Linux主线没有支持FEAT_NV，主线直接支持了NV2和NV3
 vEL2寄存器模拟
 ---------------
 
+首先，ARM64基本系统寄存器的一个整理可以看[这里](https://wangzhou.github.io/ARM64系统寄存器总结/)，其中有虚拟化相关寄存器的整理。
+
 L1/L2实际上是跑在EL0/EL1上的，L1运行的时候可能会访问EL2的寄存器，软硬件需要一起
 维持住L1可以操作EL2寄存器的语义。这里混用了EL2和vEL2，两者是一个意思，EL2是从L1
 的视角看，vEL2是从上帝视角看。
@@ -72,9 +75,9 @@ vEL2的模拟需要：1. 使得软件可以访问vEL2的寄存器，2. 对应的
 段内存里，NV2新增系统寄存器VNCR_EL2表示这段内存的基地址。注意，这里配置的是host的
 VA地址，需要经过EL0&2 translation regime的翻译(VHE场景下)。
 
-在L2运行时，触发异常硬件需要直接更新对应的vEL2寄存器(e.g. 触发一个vEL2的异常，硬
-件就需要把异常原因记录在vEL2 ESR_EL2)。所以，L2也需要让硬件感知到这段内存的地址。
-这时，硬件依然可以用如上配置的VA得到具体的PA。
+在L2运行时，触发异常，逻辑上看需要更新对应的vEL2寄存器(e.g. 触发一个vEL2的异常，
+硬件就需要把异常原因记录在vEL2 ESR_EL2)。注意，实际上这里是先trap到L0，L0处理异常
+后，再更新vEL2的状态。
 
 注意，这里有三个页表基地址，TTBR0/1_EL1指向Stage1的页表，TTBR0/1_EL2指向host的页表，
 VTTBR_EL2指向Stage2的页表。所以，L1/L2上线时，硬件也可以感知到host页表。
@@ -100,8 +103,9 @@ FGT寄存器    L0读VNCR -> triage_sysreg_trap查表判断
 ...
 ```
 
-对于L1 host寄存器，需要在L0上线L1时换上VNCR中的vEL2寄存器，直接写入对应的EL1寄存器，
-L1下线的时候保存相关寄存器? 对应寄存器有：
+对于L1 host寄存器，需要在L0上线L1时换上vCPU中的vEL2寄存器，直接写入对应的EL1寄存器，
+L1下线的时候保存相关寄存器。注意，L1 host的寄存器并没有保留在VNCR中。L1 host对应
+寄存器有：
 ```
 VBAR_EL2、SCTLR_EL2、TCR_EL2、SPSR_EL2、ELR_EL2、ESR_EL2、FAR_EL2 ...
 ```
@@ -109,14 +113,15 @@ VBAR_EL2、SCTLR_EL2、TCR_EL2、SPSR_EL2、ELR_EL2、ESR_EL2、FAR_EL2 ...
 ```
      vcpu_load(L1):                  vcpu_put(L1):
 
-     VNCR[VBAR_EL2]  ->  物理VBAR    物理VBAR  ->  VNCR[VBAR_EL2]
-     VNCR[SCTLR_EL2] ->  物理SCTLR   物理SCTLR ->  VNCR[SCTLR_EL2]
-     VNCR[TCR_EL2]   ->  物理TCR     物理TCR   ->  VNCR[TCR_EL2]
+     vCPU[VBAR_EL2]  ->  物理VBAR    物理VBAR  ->  vCPU[VBAR_EL2]
+     vCPU[SCTLR_EL2] ->  物理SCTLR   物理SCTLR ->  vCPU[SCTLR_EL2]
+     vCPU[TCR_EL2]   ->  物理TCR     物理TCR   ->  vCPU[TCR_EL2]
      ...                           ...
 ```
 
-另外，VHE下还有一类EL12类型寄存器，是为了在EL2访问EL1寄存器。这类访问是否也可以
-直接使用VNCR内存里的值?
+另外，VHE下还有一类EL12类型寄存器，是为了在EL2访问EL1寄存器。这类访问也是也可以
+直接使用VNCR内存里的值的，实际上，VNCR还会保存L2系统寄存器的值。
+todo: 什么时候保存进去?
 
 举个实际vEL2 trap处理的例子串下如上的逻辑。如下是一个vEL2异常处理示意图：
 ```
